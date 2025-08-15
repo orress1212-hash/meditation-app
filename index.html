@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Meditation Breathing App</title>
+<link rel="manifest" href="manifest.json" />
+<meta name="theme-color" content="#203a43" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: radial-gradient(circle, #0f2027, #203a43, #2c5364);
+    height: 100%;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+    color: white;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  }
+  #circle {
+    width: 220px;
+    height: 220px;
+    border-radius: 50%;
+    box-shadow: 0 0 60px rgba(255, 255, 255, 0.4);
+    background: radial-gradient(circle at center, rgba(255,255,255,0.55), rgba(255,255,255,0.06));
+    animation: breathe 8s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%   { transform: scale(1); box-shadow: 0 0 30px rgba(255,255,255,0.25); }
+    50%  { transform: scale(1.5); box-shadow: 0 0 90px rgba(255,255,255,0.7); }
+    100% { transform: scale(1); box-shadow: 0 0 30px rgba(255,255,255,0.25); }
+  }
+  #controls {
+    position: absolute;
+    bottom: 28px;
+    text-align: center;
+  }
+  button, select {
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    padding: 10px 20px;
+    color: white;
+    font-size: 16px;
+    border-radius: 12px;
+    cursor: pointer;
+    margin: 6px;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  button:hover, select:hover {
+    background: rgba(255, 255, 255, 0.25);
+  }
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="circle" aria-label="Breathing visualizer"></div>
+
+<div id="controls">
+  <select id="pattern" aria-label="Breathing pattern">
+    <option value="4-4">Basic (4 In / 4 Out)</option>
+    <option value="4-7-8">4-7-8 Pattern</option>
+    <option value="4-4-4">Box Breathing</option>
+  </select>
+  <br />
+  <button id="toggleSound" aria-pressed="false">Start Tone</button>
+  <button id="toggleNature" aria-pressed="false">Nature: Off</button>
+</div>
+
+<script>
+  // Register service worker for PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('service-worker.js');
+  }
+
+  let audioCtx, oscillator, gainNode, natureSource;
+  let isTonePlaying = false, isNaturePlaying = false, breathingInterval;
+  const circle = document.getElementById('circle');
+  const patternSelect = document.getElementById('pattern');
+
+  function setBreathingPattern(pattern) {
+    clearInterval(breathingInterval);
+    let times;
+    if (pattern === "4-4") times = [4, 4];
+    else if (pattern === "4-7-8") times = [4, 7, 8];
+    else if (pattern === "4-4-4") times = [4, 4, 4, 4];
+
+    let total = times.reduce((a,b)=>a+b,0);
+    circle.style.animation = `breathe ${total}s ease-in-out infinite`;
+
+    if (isTonePlaying) startTone(times, total);
+  }
+
+  function startTone(times, total) {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (oscillator) oscillator.stop();
+    oscillator = audioCtx.createOscillator();
+    gainNode = audioCtx.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(100, audioCtx.currentTime);
+    gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+    oscillator.connect(gainNode).connect(audioCtx.destination);
+    oscillator.start();
+
+    const cycle = () => {
+      let now = audioCtx.currentTime;
+      gainNode.gain.cancelScheduledValues(now);
+      let time = 0;
+      times.forEach((phase, i) => {
+        if (i === 0) {
+          // inhale: ramp up to 0.5
+          gainNode.gain.linearRampToValueAtTime(0.5, now + time + phase);
+        } else if (i === times.length - 1) {
+          // exhale: ramp down to 0
+          gainNode.gain.linearRampToValueAtTime(0, now + time + phase);
+        }
+        time += phase;
+      });
+    };
+    cycle();
+    breathingInterval = setInterval(cycle, total * 1000);
+  }
+
+  function toggleTone() {
+    const btn = document.getElementById('toggleSound');
+    if (!isTonePlaying) {
+      setBreathingPattern(patternSelect.value);
+      isTonePlaying = true;
+      btn.textContent = "Stop Tone";
+      btn.setAttribute('aria-pressed', 'true');
+    } else {
+      if (oscillator) oscillator.stop();
+      clearInterval(breathingInterval);
+      isTonePlaying = false;
+      btn.textContent = "Start Tone";
+      btn.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  function toggleNature() {
+    const btn = document.getElementById('toggleNature');
+    if (!isNaturePlaying) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      fetch("https://cdn.pixabay.com/download/audio/2022/03/15/audio_1e46aab20b.mp3?filename=river-nature-sounds-ambient-110624.mp3")
+        .then(r => r.arrayBuffer())
+        .then(b => audioCtx.decodeAudioData(b))
+        .then(buffer => {
+          natureSource = audioCtx.createBufferSource();
+          natureSource.buffer = buffer;
+          natureSource.loop = true;
+          natureSource.connect(audioCtx.destination);
+          natureSource.start();
+        }).catch(err => console.error('Nature sound failed to load:', err));
+      isNaturePlaying = true;
+      btn.textContent = "Nature: On";
+      btn.setAttribute('aria-pressed', 'true');
+    } else {
+      if (natureSource) natureSource.stop();
+      isNaturePlaying = false;
+      btn.textContent = "Nature: Off";
+      btn.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  document.getElementById('toggleSound').addEventListener("click", toggleTone);
+  document.getElementById('toggleNature').addEventListener("click", toggleNature);
+  patternSelect.addEventListener("change", () => {
+    if (isTonePlaying) setBreathingPattern(patternSelect.value);
+  });
+</script>
+</body>
+</html>
